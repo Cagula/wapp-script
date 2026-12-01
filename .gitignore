@@ -1,0 +1,8 @@
+node_modules/
+package-lock.json
+auth_info/
+qr.png
+stickers/
+photos/
+.env
+*.log
