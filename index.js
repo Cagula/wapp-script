@@ -2,6 +2,7 @@ const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLat
 const { Boom } = require('@hapi/boom');
 const { HttpsProxyAgent } = require('https-proxy-agent');
 const QRCode = require('qrcode');
+const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -45,6 +46,7 @@ const STICKERS_DIR = './stickers';
 const PHOTOS_DIR = './photos';
 const AUTH_DIR = './auth_info';
 const QR_FILE = './qr.png';
+const PORT = parseInt(process.env.PORT, 10) || 3000;
 
 // ===================== LOGGER =====================
 const pino = require('pino');
@@ -68,13 +70,66 @@ let chatPhotos = new Map();
 let spamIndices = new Map();
 let groupNameIndices = new Map();
 let sock = null;
+let httpServer = null;
 let reconnectTimer = null;
 let reconnectAttempts = 0;
 let qrGenerated = false;
 let isShuttingDown = false;
 let isConnecting = false;
+let isConnected = false;
 let CONNECTED_USER_ID = null;
 const rejectedCalls = new Set();
+
+// ===================== HTTP SERVER (RENDER + /qr) =====================
+function startHttpServer() {
+    if (httpServer) return;
+
+    httpServer = http.createServer((req, res) => {
+        const cleanUrl = (req.url || '/').split('?')[0];
+
+        if (cleanUrl === '/qr') {
+            if (fs.existsSync(QR_FILE)) {
+                res.writeHead(200, {
+                    'Content-Type': 'image/png',
+                    'Cache-Control': 'no-store, no-cache, must-revalidate'
+                });
+                fs.createReadStream(QR_FILE).pipe(res);
+                return;
+            }
+
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(`
+                <!doctype html>
+                <html lang="ro">
+                <head>
+                    <meta charset="utf-8" />
+                    <meta name="viewport" content="width=device-width, initial-scale=1" />
+                    <meta http-equiv="refresh" content="5" />
+                    <title>Cagula-orgBOTwa - QR</title>
+                    <style>
+                        body { font-family: Arial, sans-serif; background: #111; color: #eee; text-align: center; padding: 40px 16px; }
+                        .box { max-width: 420px; margin: 0 auto; background: #1b1b1b; padding: 24px; border-radius: 12px; }
+                    </style>
+                </head>
+                <body>
+                    <div class="box">
+                        <h2>Cagula-orgBOTwa</h2>
+                        <p>${isConnected ? 'Botul este deja conectat pe WhatsApp!' : 'QR-ul nu este disponibil inca (se genereaza sau s-a conectat deja). Pagina se reimprospateaza automat la 5s.'}</p>
+                    </div>
+                </body>
+                </html>
+            `);
+            return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('OK - Cagula-orgBOTwa is running');
+    });
+
+    httpServer.listen(PORT, '0.0.0.0', () => {
+        logger.info(`🌐 Server HTTP pornit pe portul ${PORT} (ruta /qr disponibila)`);
+    });
+}
 
 // ===================== UTILS =====================
 function ask(q) {
@@ -815,23 +870,7 @@ function printBanner() {
 
     console.log();
     console.log('\x1b[32mSTARTING 99 CGL.....\x1b[0m');
-
-    const width = 60;
-    let filled = 0;
-    const bar = setInterval(() => {
-        filled++;
-        const pct = Math.round((filled / width) * 100);
-        const barStr = '█'.repeat(filled) + '-'.repeat(width - filled);
-        const p = filled / width;
-        const g = Math.round(255 - 135 * p);
-        const b = Math.round(100 + 155 * p);
-        process.stdout.write(`\r\x1b[38;2;0;${g};${b}m[${barStr}]\x1b[0m ${pct}%   `);
-        if (filled >= width) {
-            clearInterval(bar);
-            process.stdout.write('\n');
-            console.log('\x1b[32mAll scripts have been successfully started.\x1b[0m\n');
-        }
-    }, 30);
+    console.log('\x1b[32mAll scripts have been successfully started.\x1b[0m\n');
 }
 
 // ===================== RECONECTARE CURATA =====================
@@ -850,8 +889,9 @@ function scheduleReconnect(delayMs, reasonLabel) {
 
 // ===================== STARTUP =====================
 async function startup() {
+    startHttpServer();
     printBanner();
-    await delay(2200);
+    await delay(1000);
     spamTexts = loadTexts(TEXT_FILE);
     spamTextsSets = loadTextSets();
     groupNames = loadGroupNames(GROUP_NAMES_FILE);
@@ -861,8 +901,8 @@ async function startup() {
         logger.info('🌐 Proxy activat din PROXY_URL');
     }
     console.log('\n🚀 Conectare...');
-    console.log('📱 Se va genera un QR Code salvat ca imagine (qr.png)');
-    console.log('   Descarca qr.png si scaneaza-l cu WhatsApp!\n');
+    console.log('📱 Se va genera un QR Code salvat ca imagine (qr.png) si disponibil pe ruta /qr');
+    console.log('   Deschide /qr in browser si scaneaza-l cu WhatsApp!\n');
     await connectBot();
 }
 
@@ -905,11 +945,12 @@ async function connectBot() {
 
             if (qr && !qrGenerated) {
                 qrGenerated = true;
+                isConnected = false;
                 try {
                     await QRCode.toFile(QR_FILE, qr, { width: 500, margin: 2 });
                     console.log('\n📱 QR CODE SALVAT!');
-                    console.log(`   Fisier: ${QR_FILE}`);
-                    console.log('   Descarca-l si scaneaza-l cu WhatsApp!');
+                    console.log(`   Fisier: ${QR_FILE} (disponibil si pe ruta /qr)`);
+                    console.log('   Deschide /qr in browser si scaneaza-l cu WhatsApp!');
                     console.log('   (WhatsApp → Setari → Dispozitive → Conecteaza)\n');
                 } catch (e) {
                     console.error('Eroare salvare QR:', e.message);
@@ -918,6 +959,7 @@ async function connectBot() {
 
             if (connection === 'close') {
                 isConnecting = false;
+                isConnected = false;
                 qrGenerated = false;
 
                 const err = lastDisconnect?.error;
@@ -945,6 +987,7 @@ async function connectBot() {
                 }
             } else if (connection === 'open') {
                 isConnecting = false;
+                isConnected = true;
                 reconnectAttempts = 0;
                 qrGenerated = false;
 
@@ -1001,6 +1044,7 @@ async function connectBot() {
         sock.ev.on('error', (e) => logger.error('Socket:', e.message));
     } catch (e) {
         isConnecting = false;
+        isConnected = false;
         logger.error('Eroare start:', e.message);
         reconnectAttempts++;
         const d = Math.min(1000 * Math.pow(2, Math.min(reconnectAttempts, 10)), 60000);
@@ -1019,6 +1063,9 @@ async function shutdown() {
     stopAllGlobal();
     try {
         if (sock) await sock.logout();
+    } catch (e) {}
+    try {
+        if (httpServer) httpServer.close();
     } catch (e) {}
     process.exit(0);
 }
