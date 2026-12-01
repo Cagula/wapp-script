@@ -80,7 +80,7 @@ let isConnected = false;
 let CONNECTED_USER_ID = null;
 const rejectedCalls = new Set();
 
-// ===================== HTTP SERVER (RENDER + /qr) =====================
+// ===================== HTTP SERVER (RENDER KEEP-ALIVE + /qr) =====================
 function startHttpServer() {
     if (httpServer) return;
 
@@ -114,7 +114,7 @@ function startHttpServer() {
                 <body>
                     <div class="box">
                         <h2>Cagula-orgBOTwa</h2>
-                        <p>${isConnected ? 'Botul este deja conectat pe WhatsApp!' : 'QR-ul nu este disponibil inca (se genereaza sau s-a conectat deja). Pagina se reimprospateaza automat la 5s.'}</p>
+                        <p>${isConnected ? 'Botul este deja conectat pe WhatsApp!' : 'QR-ul se genereaza in consola Render. Pagina se reimprospateaza automat la 5s.'}</p>
                     </div>
                 </body>
                 </html>
@@ -127,7 +127,7 @@ function startHttpServer() {
     });
 
     httpServer.listen(PORT, '0.0.0.0', () => {
-        logger.info(`🌐 Server HTTP pornit pe portul ${PORT} (ruta /qr disponibila)`);
+        logger.info(`🌐 Server HTTP pornit pe portul ${PORT}`);
     });
 }
 
@@ -901,8 +901,7 @@ async function startup() {
         logger.info('🌐 Proxy activat din PROXY_URL');
     }
     console.log('\n🚀 Conectare...');
-    console.log('📱 Se va genera un QR Code salvat ca imagine (qr.png) si disponibil pe ruta /qr');
-    console.log('   Deschide /qr in browser si scaneaza-l cu WhatsApp!\n');
+    console.log('📱 Codul QR va fi afisat direct in consola Render cand este generat!\n');
     await connectBot();
 }
 
@@ -929,7 +928,7 @@ async function connectBot() {
             auth: state,
             agent: proxyAgent,
             fetchAgent: proxyAgent,
-            printQRInTerminal: false,
+            printQRInTerminal: true,
             logger: pino({ level: process.env.BAILEYS_LOG_LEVEL || 'warn' }),
             browser: ['Ubuntu', 'Chrome', '22.04.4'],
             defaultQueryTimeoutMs: 60000,
@@ -948,12 +947,15 @@ async function connectBot() {
                 isConnected = false;
                 try {
                     await QRCode.toFile(QR_FILE, qr, { width: 500, margin: 2 });
-                    console.log('\n📱 QR CODE SALVAT!');
-                    console.log(`   Fisier: ${QR_FILE} (disponibil si pe ruta /qr)`);
-                    console.log('   Deschide /qr in browser si scaneaza-l cu WhatsApp!');
-                    console.log('   (WhatsApp → Setari → Dispozitive → Conecteaza)\n');
+                    QRCode.toString(qr, { type: 'terminal', small: true }, (err, qrTerminal) => {
+                        if (!err && qrTerminal) {
+                            console.log('\n📱 COD QR IN CONSOLA RENDER (daca arata aliniat stramb, fa zoom out in browser):\n');
+                            console.log(qrTerminal);
+                            console.log('(WhatsApp → Setari → Dispozitive → Conecteaza)\n');
+                        }
+                    });
                 } catch (e) {
-                    console.error('Eroare salvare QR:', e.message);
+                    console.error('Eroare generare QR:', e.message);
                 }
             }
 
